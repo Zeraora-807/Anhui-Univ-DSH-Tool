@@ -9,9 +9,6 @@ export const inject = ['tools']
 
 const AUTH_TIMEOUT_MS = 6 * 60 * 1000
 
-// Authorization is remembered only in memory for this Agent instance.
-const authorizedAgents = new WeakSet<object>()
-
 function jsonValue(value: unknown): JsonValue {
   return JSON.parse(JSON.stringify(value)) as JsonValue
 }
@@ -30,7 +27,7 @@ async function requireAuthorization(
     throw new Error('AHU Academic authorization requires an agent-backed session.')
   }
 
-  if (authorizedAgents.has(agent)) return
+  exec.signal.throwIfAborted()
 
   const approval = ctx.get('approval')
   if (approval === undefined) {
@@ -42,7 +39,8 @@ async function requireAuthorization(
     toolName,
     callId: exec.callId,
     reason:
-      'Allow this AHU Academic tool call to access your locally stored Anhui University academic account. '
+      `Allow ${toolName} to access your Anhui University academic account for this call only. `
+      + (toolName === 'ahu_get_grades' ? 'Your grades will be returned to the model. ' : '')
       + 'If no saved login exists, a local authorization page will open at 127.0.0.1:3090. '
       + 'Credentials are handled by the isolated local core and are never passed to the model.',
     signal: exec.signal,
@@ -53,8 +51,6 @@ async function requireAuthorization(
     Object.assign(error, { code: 'AHU_AUTHORIZATION_DENIED' })
     throw error
   }
-
-  authorizedAgents.add(agent)
 }
 
 async function invoke(
@@ -66,6 +62,7 @@ async function invoke(
   params: Record<string, unknown>,
 ): Promise<JsonValue> {
   await requireAuthorization(ctx, exec, toolName)
+  exec.signal.throwIfAborted()
   return jsonValue(await bridge.call(method, params, exec.signal))
 }
 
@@ -84,7 +81,7 @@ export function apply(ctx: Context): void {
       return jsonValue({
         loaded: true,
         package: '@deepseek-ai/dsh-tool-ahu-academic',
-        authorization: 'DSH approval required once per Agent instance',
+        authorization: 'DSH approval required for every account query',
         loginUi: '127.0.0.1:3090, opened automatically only when login is needed',
         credentialStorage: process.platform === 'win32'
           ? 'Windows DPAPI, current-user scope'
